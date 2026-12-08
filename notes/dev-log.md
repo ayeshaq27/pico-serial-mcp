@@ -10,6 +10,7 @@ Raspberry Pi Pico over serial.
 | Dec 8, 2026 | `list_ports` and `read_serial` tools working, tested in MCP Inspector |
 | Dec 8, 2026 | Built `fake_pico.py` to develop without the board |
 | Dec 8, 2026 | Connected to Claude Code: asked "what is the sensor reading?" and Claude called `read_serial` on its own and summarised the sweep |
+| Dec 8, 2026 | Added `send_command` (PING, STOP, START, GOTO, STATUS); fake Pico now understands commands |
 
 ## Bugs and fixes
 
@@ -48,6 +49,15 @@ Raspberry Pi Pico over serial.
 - **Why it matters:** I can develop anywhere, and the same fake board will
   run the automated tests (you can't put a real board in CI).
 
+### 4. Fake board would have read its own output as commands
+
+- **Problem:** a pty starts in "terminal" mode with echo turned on. Once the
+  fake Pico also listened for commands, the sweep lines it wrote could be
+  echoed back and parsed as commands.
+- **Fix:** `tty.setraw(sub)` puts the virtual port in raw mode (no echo, no
+  line editing), the way a real USB serial link behaves.
+- **Lesson:** a fake device is only useful if it behaves like the real one.
+
 ### Small ones
 
 - Typo in the npx package name (`@modecontextprotocol`) gave an npm 404.
@@ -70,6 +80,14 @@ Raspberry Pi Pico over serial.
   fix the problem.
 - **No `print()` in the server.** It talks to the client over stdin/stdout,
   and a stray print would corrupt the messages.
+- **`send_command` only accepts one short line** (under 100 characters, no
+  newlines), so the AI can't send a burst of commands at once. It listens for
+  at most 10 seconds.
+- **Clear buffer before sending.** `reset_input_buffer()` drops old sweep
+  output, so the reply after the command is easier to find. The sweep lines
+  still come back too; Claude picks out the `OK`/`ERR` line.
+- **Fake Pico uses `select()` instead of `sleep()`.** It still prints 10
+  readings a second but reacts to a command immediately.
 - **Server is scoped to this project** in Claude Code (local config), so it
   only loads when I work in this folder.
 
@@ -84,6 +102,7 @@ Raspberry Pi Pico over serial.
 
 ## Next
 
-- [ ] `send_command`: send text commands to the board (test with an updated fake Pico)
+- [x] `send_command`: send text commands to the board (tested with the fake Pico)
+- [ ] Add the same command parser to the real Pico sketch (it only prints readings today)
 - [ ] `flash_firmware`: compile and upload a sketch with `arduino-cli`, with approval required
 - [ ] Test everything on the real Pico 2 W, and match fake_pico's output to the real sketch

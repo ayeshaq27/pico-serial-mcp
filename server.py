@@ -59,6 +59,49 @@ def read_serial(port: str, seconds: float = 3.0, baud: int = 115200) -> str:
     return "\n".join(lines)
 
 
+@mcp.tool()
+def send_command(port: str, command: str, seconds: float = 1.0, baud: int = 115200) -> str:
+    """Send one text command to the board, then return what it prints back.
+
+    Use this to control the robot, for example:
+      PING        check the board is alive (replies PONG)
+      STOP        stop the sensor sweep
+      START       start the sweep again
+      GOTO 90     point the sensor at 90 degrees (0-180)
+      STATUS      show the current mode and angle
+
+    Args:
+        port: the serial port, from list_ports (e.g. /dev/cu.usbmodem1101)
+        command: the command text, one line, no newline needed
+        seconds: how long to listen for the reply, between 0.2 and 10
+        baud: must match Serial.begin(...) in the Arduino sketch
+    """
+    command = command.strip()
+    if not command:
+        return "ERROR: command is empty."
+    if "\n" in command or len(command) > 100:
+        return "ERROR: send one short command (one line, under 100 characters)."
+    seconds = max(0.2, min(seconds, 10.0))
+
+    try:
+        with serial.Serial(port, baud, timeout=0.2) as ser:
+            ser.reset_input_buffer()            # ignore anything printed before the command
+            ser.write((command + "\n").encode())  # the board reads up to the newline
+            ser.flush()                         # make sure every byte has been sent
+            lines = []
+            end = time.time() + seconds
+            while time.time() < end:
+                raw = ser.readline()
+                if raw:
+                    lines.append(raw.decode("utf-8", errors="replace").rstrip())
+    except serial.SerialException as e:
+        return f"ERROR: could not open {port}: {e}. Is another program (like Serial Monitor) using it?"
+
+    if not lines:
+        return f"Sent '{command}' but got no reply in {seconds}s. The sketch may not read commands from Serial."
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     # stdio transport: the client talks to us over stdin/stdout.
     # That's why this file never uses print() - it would corrupt the messages.
