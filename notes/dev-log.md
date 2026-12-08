@@ -7,14 +7,10 @@ Raspberry Pi Pico over serial.
 
 | Date | Milestone |
 | --- | --- |
-| Dec 8, 2026 | `list_ports` and `read_serial` tools working, tested in MCP Inspector |
-| Dec 8, 2026 | Built `fake_pico.py` to develop without the board |
+| Dec 8, 2026 | `list_ports` and `read_serial` working against `fake_pico.py`, tested in MCP Inspector |
 | Dec 8, 2026 | Connected to Claude Code: asked "what is the sensor reading?" and Claude called `read_serial` on its own and summarised the sweep |
-| Dec 8, 2026 | Added `send_command` (PING, STOP, START, GOTO, STATUS); fake Pico now understands commands |
-| Dec 8, 2026 | Added `list_sketches`, `compile_sketch` and `flash_firmware` (wrapping `arduino-cli`), plus a `ping_test` sketch; logic tested with a stand-in arduino-cli |
-| Dec 8, 2026 | Installed arduino-cli; Claude compiled `ping_test` for real: 310,600 bytes of flash (7%), 70,472 bytes of RAM (13%) |
-| Dec 8, 2026 | Approval rule confirmed: Claude Code asked permission before `flash_firmware`, even in auto mode |
-| Dec 8, 2026 | `flash_firmware` now refuses ports that aren't USB boards |
+| Dec 8, 2026 | Added `send_command` (PING, STOP, START, GOTO, STATUS) |
+| Dec 8, 2026 | Added `compile_sketch` and `flash_firmware` with approval required; real compile of `ping_test` used 7% of flash and 13% of RAM |
 
 ## Bugs and fixes
 
@@ -77,95 +73,46 @@ Raspberry Pi Pico over serial.
 - **Lesson:** validate inputs before the slow, risky part, and make errors
   tell the AI what to do next.
 
-### 6. arduino-cli upgraded the Arduino IDE's board package
-
-- **What happened:** I already had the Pico board package (6.2.0) from the
-  Arduino IDE. `arduino-cli core install` replaced it with 6.5.0, because both
-  tools share `~/Library/Arduino15`.
-- **Lesson:** tools that share a config folder affect each other. If an old
-  sketch acts differently in the IDE, check this first.
-
-### Small ones
-
-- Typo in the npx package name (`@modecontextprotocol`) gave an npm 404.
-- The downloaded `.gitignore` lost its leading dot, so git wouldn't have used
-  it. Renamed it with `mv gitignore .gitignore`.
-- `claude` was "command not found" after installing, because `~/.local/bin`
-  wasn't on my PATH. Added it in `~/.zshrc`.
-
 ## Design decisions
 
 - **Server runs natively on the Mac, not in Docker.** Docker on macOS can't
   easily reach USB serial devices.
 - **Tool descriptions are written for the AI.** Claude chooses tools from the
-  docstrings, so they say what the tool does, what each input means and give
-  an example port.
-- **Limits on every tool.** `read_serial` caps listening time at 30 seconds so
-  an AI can't leave it hanging.
+  docstrings, so they say what the tool does and what each input means.
+- **Limits on every tool.** `read_serial` listens for at most 30 seconds;
+  `send_command` accepts one line under 100 characters and listens for at most
+  10 seconds.
 - **Errors come back as clear messages, not crashes.** For example, "Is
   another program (like Serial Monitor) using it?" lets Claude tell me how to
   fix the problem.
 - **No `print()` in the server.** It talks to the client over stdin/stdout,
   and a stray print would corrupt the messages.
-- **`send_command` only accepts one short line** (under 100 characters, no
-  newlines), so the AI can't send a burst of commands at once. It listens for
-  at most 10 seconds.
-- **Clear buffer before sending.** `reset_input_buffer()` drops old sweep
-  output, so the reply after the command is easier to find. The sweep lines
-  still come back too; Claude picks out the `OK`/`ERR` line.
-- **Fake Pico uses `select()` instead of `sleep()`.** It still prints 10
-  readings a second but reacts to a command immediately.
 - **Compile and flash are separate tools.** `compile_sketch` never touches the
   board, so the AI can check a sketch freely. `flash_firmware` replaces the
   program on the board, so it's the one that needs approval.
-- **Flashing always compiles first.** A sketch that doesn't compile never gets
-  near the board.
-- **Sketches must live in `sketches/`.** The AI can only name a sketch in that
-  folder; a path like `../../etc` is refused. Limits what an agent can flash.
-- **Approval for flashing in Claude Code.** `.claude/settings.json` has an
-  `ask` rule for `flash_firmware`, so it asks before every flash.
-- **The flash tool's description tells the AI to be careful**: only flash when
-  asked, and say which sketch and port first.
-- **arduino-cli output is trimmed to the last 30 lines.** Compiler logs are
-  long; errors are at the end, and a shorter result is easier for the AI.
-- **Board ID is a setting with a default** (`rp2040:rp2040:rpipico2w`), so the
-  same tools work for other boards.
-- **Tested with a stand-in `arduino-cli`**: a small shell script that prints
-  its arguments and fails on a broken sketch. Checked the right commands are
-  built, a compile failure stops the upload, missing sketches and paths
-  outside `sketches/` are refused, and a missing arduino-cli gives a clear
-  error.
-- **Server is scoped to this project** in Claude Code (local config), so it
-  only loads when I work in this folder.
+- **Flashing always compiles first**, and only to a real USB board. A sketch
+  that doesn't compile never gets near the board.
+- **Sketches must live in `sketches/`.** A path like `../../etc` is refused,
+  which limits what an agent can flash.
+- **Approval for flashing.** `.claude/settings.json` has an `ask` rule for
+  `flash_firmware`, so Claude Code asks before every flash.
+- Flash logic was tested with a stand-in `arduino-cli` script before the real
+  one was installed.
 
 ## Observations
 
-- Claude Code was in **auto mode**, so it ran `read_serial` without asking.
-  Fine for a read-only tool; anything that changes hardware (flashing) should
-  require approval.
-- **"Stop the sweep and point straight ahead"**: Claude sent `GOTO 90` (which
-  already stops the sweep) instead of `STOP` then `GOTO 90`, then sent
-  `STATUS` to confirm `mode:holding,angle:90`. It chose an efficient plan and
-  verified the result instead of assuming the command worked.
-- **"What's the distance straight ahead?"**: Claude listened for 2 seconds
-  instead of the default 1, averaged 20 readings (54.7 cm, range 53-57) and
-  said the spread was sensor noise. It picked the tool's inputs itself.
-- **"Is the board alive?"**: besides my tools, Claude ran 2 shell commands to
-  look for the fake Pico's process and the real USB port. In auto mode an
-  agent can reach beyond the tools you give it. On a shared engineering
-  machine I'd limit that with permission settings.
-- **Claude flagged the fake board's timing**: 10 readings a second is faster
-  than a real servo sweep. A fake should match the real device, so I'll time
-  the real sketch and match it.
-- **Flashing had two layers of safety.** Claude asked "do you want me to flash
-  it?" in conversation (the tool description tells it to), and Claude Code's
-  `ask` rule showed a permission prompt before the tool ran.
-- **Claude explained the failed upload correctly**: UF2 conversion worked, no
-  bootloader drive was found, and `/dev/ttys001` is a virtual port. It
-  suggested plugging in the real Pico or holding BOOTSEL.
-- Claude noticed `/dev/ttys001` was a pseudo-terminal and that the repo has a
-  fake Pico, and said the data might not be from the real robot. It checked
-  where the data came from instead of assuming.
+- **Planned and verified:** asked to "stop the sweep and point straight
+  ahead", Claude sent `GOTO 90` (which already stops the sweep), then `STATUS`
+  to confirm `mode:holding,angle:90`.
+- **Chose its own inputs:** for the distance straight ahead, it listened for 2
+  seconds, averaged 20 readings (54.7 cm) and called the spread sensor noise.
+- **Went beyond my tools:** in auto mode it also ran shell commands to look
+  for the board. On a shared machine I'd limit that with permission settings.
+- **Two layers of safety on flashing:** Claude asked in conversation first
+  (the tool description tells it to), then Claude Code's `ask` rule showed a
+  permission prompt, even in auto mode.
+- **Caught a flaw in the fake board:** 10 readings a second is faster than a
+  real servo sweep, so the fake should match the real sketch's timing.
 
 ## Next
 
