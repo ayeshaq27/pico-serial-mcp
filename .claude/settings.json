@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "ask": ["mcp__pico-serial__flash_firmware"]
+  }
+}
