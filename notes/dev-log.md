@@ -11,6 +11,8 @@ Raspberry Pi Pico over serial.
 | Dec 8, 2026 | Connected to Claude Code: asked "what is the sensor reading?" and Claude called `read_serial` on its own and summarised the sweep |
 | Dec 8, 2026 | Added `send_command` (PING, STOP, START, GOTO, STATUS) |
 | Dec 8, 2026 | Added `compile_sketch` and `flash_firmware` with approval required; real compile of `ping_test` used 7% of flash and 13% of RAM |
+| Dec 9, 2026 | Project 2: moved the tool code into `pico_tools.py`, added the `pico_check` flash-and-verify CLI, 16 pytest tests on the fake Pico, and GitHub Actions; fake Pico now matches the real sweep |
+| Dec 9, 2026 | **Tested on the real Pico 2 W.** Claude found it at `/dev/cu.usbmodem1301` (vendor ID 0x2E8A), flashed `ping_test`, then sent `PING` on its own and got `PONG` back |
 
 ## Bugs and fixes
 
@@ -94,6 +96,13 @@ Raspberry Pi Pico over serial.
   that doesn't compile never gets near the board.
 - **Sketches must live in `sketches/`.** A path like `../../etc` is refused,
   which limits what an agent can flash.
+- **One set of functions, two front ends.** `pico_tools.py` holds the logic;
+  `server.py` exposes it to Claude over MCP and `pico_check.py` exposes it as a
+  command-line tool for scripts and CI.
+- **Pass/fail in `pico_check` is plain code, not AI.** A test result must be
+  the same every time; AI is better used later to explain failures.
+- **`pico_check` waits for the board to come back after flashing**, because
+  the Pico reboots and its USB port disappears for a moment.
 - **Approval for flashing.** `.claude/settings.json` has an `ask` rule for
   `flash_firmware`, so Claude Code asks before every flash.
 - Flash logic was tested with a stand-in `arduino-cli` script before the real
@@ -111,6 +120,29 @@ Raspberry Pi Pico over serial.
 - **Two layers of safety on flashing:** Claude asked in conversation first
   (the tool description tells it to), then Claude Code's `ask` rule showed a
   permission prompt, even in auto mode.
+- **Guessed from the repo instead of the board:** my Pico printed nothing on
+  USB because it was running my WiFi sweep sketch, which sends readings over
+  WiFi. Claude said the silence was "probably expected" because `ping_test`
+  only replies to commands, but `ping_test` hadn't been flashed yet. It
+  reasoned from the files in the repo, not from what was on the hardware. It
+  did say it hadn't confirmed it, but the guess was wrong.
+- **Verified after flashing:** once the upload succeeded, Claude sent `PING`
+  by itself to prove the new program was running, and warned that the
+  original sweep sketch had been replaced.
+- **Caught an unprotected secrets file:** while preparing to flash
+  `sweep_wifi`, Claude ran `git check-ignore -v sketches/sweep_wifi/secrets.h`,
+  which returned exit code 1: the WiFi password file was **not** ignored by
+  git. Claude flashed first, then flagged it and asked before changing
+  `.gitignore`. It added a `secrets.h` rule covering every sketch folder,
+  confirmed with `git check-ignore` that it now works, and checked git
+  history to confirm the password had never been committed.
+- **Restored the robot's real firmware with my own tool:** flashed my WiFi
+  sweep sketch (`sweep_wifi`) back onto the Pico with `flash_firmware`, then
+  confirmed it end to end: `sweep_scan_node` connected over WiFi and published
+  `LaserScan` on `/scan` ("9/9 readings hit something"), shown live in RViz.
+- **Measured the real sweep, for matching the fake board:** 9 readings per
+  scan, from -60° to +60° in 15° steps, one scan about every 1.3-1.5 seconds.
+  The fake Pico sweeps 0-180° at 10 readings a second, so it needs updating.
 - **Caught a flaw in the fake board:** 10 readings a second is faster than a
   real servo sweep, so the fake should match the real sketch's timing.
 
@@ -120,5 +152,9 @@ Raspberry Pi Pico over serial.
 - [ ] Add the same command parser to the real Pico sketch (it only prints readings today)
 - [x] `flash_firmware`: compile and upload a sketch with `arduino-cli`, with approval required
 - [x] Install arduino-cli on the Mac and compile `ping_test` for real
-- [ ] Flash `ping_test` to the Pico 2 W, then `send_command PING` to confirm it runs
-- [ ] Test everything on the real Pico 2 W, and match fake_pico's output format and timing to the real sketch
+- [x] Flash `ping_test` to the Pico 2 W, then `send_command PING` to confirm it runs
+- [ ] Put the WiFi sweep sketch in `sketches/` (secrets kept out of git) so the robot's firmware can be restored with `flash_firmware`
+- [x] Test everything on the real Pico 2 W
+- [x] Match fake_pico to the real sweep: 9 readings, -60° to +60°, about 1.4 s per scan
+- [ ] Run `pico_check` 10 times on the real board and put the pass rate and time in the README
+- [ ] `--explain` mode: a Claude agent investigates failed checks using the same tools

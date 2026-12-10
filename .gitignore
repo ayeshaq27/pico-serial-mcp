@@ -1,3 +1,6 @@
 .venv/
 __pycache__/
 .claude/settings.local.json
+
+# WiFi credentials for sketches (copy secrets.example.h to secrets.h)
+secrets.h

@@ -1,6 +1,6 @@
 """Fake Pico: pretends to be a board on a serial port.
 
-It prints sweep readings and also understands a few text commands,
+It prints sweep readings (matching the real robot's 30-150 degree sweep) and understands a few text commands,
 so you can develop and test without the real board.
 
     python fake_pico.py
@@ -35,7 +35,12 @@ tty.setraw(sub)
 print(f"Fake Pico running on: {os.ttyname(sub)}")
 print("Press Ctrl+C to stop.")
 
-angle, step = 0, 15
+# Matches the real robot: servo sweeps 30-150 degrees (90 = straight ahead)
+# in 15-degree steps, 9 readings per sweep, about 1.4 seconds per sweep.
+MIN_ANGLE, MAX_ANGLE, STEP = 30, 150, 15
+READING_INTERVAL = 0.155
+
+angle, step = 90, STEP
 sweeping = True
 buffer = b""
 
@@ -74,9 +79,9 @@ def handle(command: str) -> None:
 
 try:
     while True:
-        # Wait up to 0.1 s for incoming data. This replaces time.sleep(0.1):
-        # we still print 10 readings a second, but react to commands right away.
-        ready, _, _ = select.select([main], [], [], 0.1)
+        # Wait up to one reading interval for incoming data. This replaces
+        # time.sleep(): readings keep their pace, but commands are handled right away.
+        ready, _, _ = select.select([main], [], [], READING_INTERVAL)
         if ready:
             buffer += os.read(main, 1024)
             # A command ends at a newline; there may be several in one read.
@@ -91,7 +96,7 @@ try:
 
         if sweeping:
             angle += step
-            if angle in (0, 180):  # sweep back and forth like the servo
+            if angle in (MIN_ANGLE, MAX_ANGLE):  # sweep back and forth like the servo
                 step = -step
 except KeyboardInterrupt:
     pass
